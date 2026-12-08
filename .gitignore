@@ -1,0 +1,41 @@
+# Snakemake working state
+.snakemake/
+
+# SLURM / run logs
+slurm-*.out
+*.out
+*.err
+*.log
+logs/
+nohup.out
+
+# R Markdown leftovers (written next to the .Rmd templates if a render fails)
+*.knit.md
+*.utf8.md
+*_files/
+*_cache/
+*.html
+Rplots.pdf
+
+# Pipeline outputs (keep results out of git)
+outputs/
+reports/
+data/
+
+# Large data files
+*.rds
+*.h5ad
+*.zarr/
+*.parquet
+*.mtx
+*.mtx.gz
+*.sif
+
+# R / RStudio
+.Rhistory
+.RData
+.Rproj.user/
+
+# OS clutter
+.DS_Store
+Thumbs.db

@@ -1,0 +1,174 @@
+---
+title: "Differential Expression Analysis Summary"
+output: 
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+params:
+  manifest_path: null
+  summary_path: null
+  celltyping_version: null
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
+
+library(data.table)
+library(ggplot2)
+
+manifest<-fread(params$manifest_path)
+celltype_summary<-fread(params$summary_path)
+celltyping_version<-params$celltyping_version
+```
+
+# Analysis Summary
+
+This report provides an overview of the differential-expression. 
+
+Detailed results, including gene-level summaries and call-type-specific volcano plots are available in the individual comparison reports. 
+
+The celltyping version used was: **`r celltyping_version`.**
+
+# Comparisons performed
+
+```{r comparisons}
+comparison_table<-unique(
+  manifest[
+    ,
+    .(
+      cell_set,
+      comparison_id,
+      test_condition,
+      reference_condition
+    )
+  ]
+)
+
+setorder(
+  comparison_table,
+  cell_set,
+  comparison_id
+)
+
+knitr::kable(
+  comparison_table,
+  col.names = c(
+    "Cell set",
+    "Comparison",
+    "Test condition",
+    "Reference condition"
+  )
+)
+```
+
+# Differential-expression overview
+
+```{r experiment-overview}
+experiment_summary<-celltype_summary[
+  ,
+  .(
+    cell_types = uniqueN(cell_type),
+    genes_tested_min = min(genes_tested),
+    genes_tested_max = max(genes_tested),
+    total_significant = sum(significant),
+    total_up = sum(up),
+    total_down = sum(down)
+  ),
+  by = .(
+    cell_set,
+    comparison_id
+  )
+]
+
+setorder(
+  experiment_summary,
+  cell_set,
+  comparison_id
+)
+
+knitr::kable(
+  experiment_summary,
+  col.names = c(
+    "Cell set",
+    "Comparison",
+    "Cell types",
+    "Min genes tested",
+    "Max genes tested",
+    "Significant calls",
+    "Up",
+    "Down"
+  )
+)
+```
+
+# Differential-expression patterns across celltypes
+ 
+The heatmap shows the percentage of tested genes that are significantly differentially expressed (FDR < 0.05) in each cell type for each comparison.
+
+Darker colours indicate a greater proportion of significantly differentially expressed genes. Only analysed cell-type and comparison combinations are shown.
+
+```{r experiment-heatmap, fig.width=10, fig.height=7}
+heatmap_dt<-copy(celltype_summary)
+
+# Calculate percentage significant
+heatmap_dt[
+  ,
+  percent_significant := 100 * significant / genes_tested
+]
+
+# Create unique comparison labels
+heatmap_dt[
+  ,
+  comparison_label := paste(
+    cell_set,
+    comparison_id,
+    sep = " | "
+  )
+]
+
+# Order cell types and comparisons
+heatmap_dt[
+  ,
+  comparison_label := factor(
+    comparison_label,
+    levels = unique(comparison_label)
+  )
+]
+
+# Plot
+p<-ggplot(
+  heatmap_dt,
+  aes(
+    x = comparison_label,
+    y = cell_type,
+    fill = percent_significant
+  )
+) +
+  geom_tile(
+    colour = "white",
+    linewidth = 0.5
+  ) +
+  scale_fill_gradient(
+    low = "white",
+    high = "#2166AC",
+    name = "% significant",
+    na.value = "grey90"
+  ) +
+  labs(
+    x = "Comparison",
+    y = "Cell type"
+  ) +
+  theme_minimal() +theme(
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1
+    ),
+    axis.text.y = element_text(size = 10),
+    panel.grid = element_blank()
+  )
+
+print(p)
+  
+
+```

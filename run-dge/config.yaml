@@ -1,0 +1,178 @@
+# ----------------------------
+# Project metadata
+# ----------------------------
+project:
+  name: culture_effect_donormatch
+  organism: human
+  celltype_version: plate8-untuned
+
+# ----------------------------
+# Input data: EDIT THIS FOR YOUR RUN OR USE WEB DESIGNER APP OUTPUT
+# ----------------------------
+input:
+  base_dir: /path/to/06_DGE_cell/comparisons/<project>
+  data_dir: /path/to/06_DGE_cell/data/raw
+  merged: /path/to/06_DGE_cell/data/merged
+# ----------------------------
+# Ingest / metadata mapping
+# ----------------------------
+ingest:
+  default:
+    sample_id_col: sample_id
+    donor_id_col: donor_id
+    condition_col: condition
+    batch_col: plate
+    raw_cell_id_cols:
+      parse_splitpipe: bc_wells
+      standard_matrix: orig.ident
+      h5ad: cell_id
+      rds: rownames
+
+# ----------------------------
+# Cell type annotation
+# ----------------------------
+celltypes:
+  column: cell_type
+  include: all
+  exclude:
+    - Mesothelial
+    - Plasmacytoid dendritic cell
+    - Microglial cell
+    - Purkinje cell
+    - Endothelial cell
+    - Lymphatic
+    - ncMonocyte
+    - Pericytes
+    - VE Venous
+    - T cell
+    - Langerhans cell
+
+# ----------------------------
+# Cell set definition
+# ----------------------------
+cell_sets:
+
+  TISSUE_3:
+    where: "tissue == 'TISSUE_3'"
+
+  TISSUE_2:
+    where: "tissue == 'TISSUE_2'"
+
+  TISSUE_1:
+    where: "tissue == 'TISSUE_1'"
+
+  donors:
+    where: "donor_id %in% c('TISSUE_1_0014', 'TISSUE_1_0015', 'TISSUE_1_0016', 'TISSUE_1_0017', 'TISSUE_1_0013', 'TISSUE_2_0019', 'TISSUE_2_0024', 'TISSUE_2_0020', 'TISSUE_2_0025', 'TISSUE_3_0010', 'TISSUE_3_0011', 'TISSUE_3_0012', 'TISSUE_3_0014', 'TISSUE_3_0015')"
+
+  valid:
+    where: "!(sample_id %in% c('TISSUE_2_0024_MED_mass', 'TISSUE_2_0024_UCT_mass', 'TISSUE_3_0012nu00_unr02', 'TISSUE_3_0014nu00_unr02', 'TISSUE_3_0015nu00_unr02'))"
+
+  TISSUE_3_donormatch:
+    algebra: "TISSUE_3 AND donors AND valid"
+
+  TISSUE_2_donormatch:
+    algebra: "TISSUE_2 AND donors AND valid"
+
+  TISSUE_1_donormatch:
+    algebra: "TISSUE_1 AND donors AND valid"
+
+# ----------------------------
+# Pseudobulk
+# ----------------------------
+
+pseudobulk:
+
+  aggregation:
+    unit_col: sample_id        # column used as pseudobulk unit
+    donor_col: donor_id
+    condition_col: condition
+    batch_col: batch
+
+  filtering:
+
+    units:
+      min_cells_per_unit: 50
+      min_total_counts_per_unit: 0
+
+    genes:
+      use_group_for_filter: true   # pass condition to filterByExpr
+
+  downsampling:
+    enabled: false
+    max_cells_per_unit: 2000
+    seed: 1
+
+# ----------------------------
+# Differential expression
+# ----------------------------
+
+dge:
+  default_engine: "edgeR_qlf"
+  engines:
+    edgeR_qlf:
+      description: "edgeR quasi-likelihood GLM per cell set"
+      required_packages: ["edgeR"]
+      outputs:
+        - result_table
+        - model_json
+        - diagnostics
+
+  design:
+    formula: "~ donor_id + condition"
+    reference_levels:
+      condition: "Uncultured"
+    covariates_optional: ["sex", "age"]
+
+  comparisons:
+
+      - id: Post_Equilibration_vs_control
+        label: "Post-Equilibration vs Control"
+        test_condition: "Post_Equilibration"
+        reference_condition: "Uncultured"
+        cell_sets:
+          - TISSUE_3_donormatch
+          - TISSUE_1_donormatch
+          - TISSUE_2_donormatch
+
+      - id: Media_Standard_6h_vs_control
+        label: "6h Media Standard vs Control"
+        test_condition: "Media_Standard_6_hrs"
+        reference_condition: "Uncultured"
+        cell_sets:
+          - TISSUE_3_donormatch
+          - TISSUE_1_donormatch
+          - TISSUE_2_donormatch
+
+
+      - id: Media_Standard_18_h_vs_control
+        label: "18h Media Standard vs Control"
+        test_condition: "Media_Standard_18_hrs"
+        reference_condition: "Uncultured"
+        cell_sets:
+          - TISSUE_3_donormatch
+          - TISSUE_1_donormatch
+          - TISSUE_2_donormatch
+
+      - id: Media_Standard_24_h_vs_control
+        label: "24h Media Standard vs Control"
+        test_condition: "Media_Standard_24_hrs"
+        reference_condition: "Uncultured"
+        cell_sets:
+          - TISSUE_3_donormatch
+          - TISSUE_1_donormatch
+          - TISSUE_2_donormatch
+ 
+
+
+  constraints:
+    min_units_per_level: 2
+    min_total_units: 4
+    multiple_testing: BH
+
+  result_table_schema:
+    required_columns:
+      - gene_id
+      - logFC
+      - PValue
+      - FDR
+

@@ -1,0 +1,391 @@
+---
+title: "`r paste(params$cell_set, params$comparison_id, sep = ': ')`"
+output: 
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+params:
+  cell_set: null
+  comparison_id: null
+  result_path: null
+  celltyping_version: null
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning= FALSE, message = FALSE)
+
+library(data.table)
+library(ggplot2)
+library(ggrepel)
+
+cell_set<-params$cell_set
+comparison_id<-params$comparison_id
+result_path<-params$result_path
+celltyping_version<-params$celltyping_version
+
+dge<-fread(result_path)
+
+test_condition<-unique(dge$test_condition)
+reference_condition<-unique(dge$reference_condition)
+
+if(length(test_condition) != 1) {
+  stop("Expected exactly one test_condition")
+}
+
+if(length(reference_condition) != 1) {
+  stop("Expected exactly one reference_condition")
+}
+
+cell_types<-sort(unique(dge$cell_type))
+
+```
+
+**Test condition:** `r test_condition`
+**Reference condition:** `r reference_condition`
+**Cell types analysed:** `r length(cell_types)`
+
+This report summarises differential gene expression across cell types for **`r test_condition` versus `r reference_condition`**.
+
+A positive log-fold change indicates higher expression in **`r test_condition`**. A negative log-fold change indicates higher expression in **`r reference_condition`**.
+
+The celltyping version used was: **`r celltyping_version`.**
+
+
+# Analysis Overview
+```{r overview}
+overview<-dge[
+  ,
+  .(
+    Genes_tested = .N,
+    Significant = sum(!is.na(FDR) & FDR < 0.05),
+    Up = sum(!is.na(FDR) & FDR < 0.05 & logFC > 0),
+    Down = sum(!is.na(FDR) & FDR < 0.05 & logFC < 0)
+  ),
+  by = cell_type
+]
+
+overview[
+  ,
+  Percent_significant := 100* Significant / Genes_tested
+]
+
+setorder(overview, -Percent_significant)
+
+knitr::kable(
+  overview,
+  col.names = c(
+    "Cell type",
+    "Genes tested",
+    "Significant",
+    "Up",
+    "Down",
+    "% significant"
+  )
+)
+```
+
+# Differential expression across cell types
+
+The number of significantly differentially expressed genes (FDR < 0.05) is shown for each cell type. Positive values indicate genes with higher expression in **`r test_condition`** while negative values indicate genes with higher expression in **`r reference_condition`**.
+
+```{r deg-summary-plot, fig.width=9, fig.height=6}
+plot_dt<-copy(overview)
+
+test_label<-paste0("Higher in ", test_condition)
+reference_label<-paste0("Higher in ", reference_condition)
+
+plot_dt[, cell_type := factor(
+  cell_type,
+  levels = cell_type[order(Significant)]
+)]
+
+up_dt<-plot_dt[, .(
+    cell_type,
+    Direction = test_label,
+    n = Up
+  )]
+
+down_dt<-plot_dt[, .(
+    cell_type,
+    Direction = reference_label,
+    n = -Down
+    )]
+
+plot_long<-rbind(up_dt, down_dt)
+
+
+ggplot(
+  plot_long,
+  aes(
+    x = cell_type,
+    y = n,
+    fill = Direction
+  )
+) +
+  geom_col() +
+  coord_flip() +
+  geom_hline(
+    yintercept = 0,
+    linewidth = 0.4
+  ) +
+  labs(
+    x = NULL,
+    y = "Significant genes",
+    fill = NULL
+  ) +
+  theme_bw() +
+  theme(
+    panel.grid.major.y = element_blank(),
+    legend.position = "top"
+  )
+```
+
+# Gene-level response across cell types
+
+The heatmap shows the differential-expression effect size for the most strongly supported genes across all analysed cell types. Genes are prioritised by the number of cell types in which they are significantly differentually expressed (FDR < 0.05), with statistical significance and effect size used to rank genes within that selection.
+
+Positive log-fold changes indicate higher expression in **`r test_condition`** and negative values indicate higher expression in **`r reference_condition`**.
+
+```{r gene-heatmap, fig.width=10, fig.height=9}
+# Select the strongest genes across all cell types
+
+top_genes<-dge[
+  !is.na(FDR),
+  .(
+    n_celltypes_sig = sum(FDR < 0.05),
+    min_FDR = min(FDR),
+    max_abs_logFC = max(abs(logFC), na.rm = T)
+  ),
+  by = gene_id
+]
+
+setorder(
+  top_genes,
+  -n_celltypes_sig,
+  min_FDR,
+  -max_abs_logFC
+)
+
+top_genes<-head(
+  top_genes$gene_id,
+  30
+  )
+
+# Extract effect sizes for selected genes
+
+heatmap_dt<-dge[
+  gene_id %in% top_genes
+,
+.(
+  gene_id,
+  cell_type,
+  logFC
+)]
+
+# Preserve gene ranking
+
+heatmap_dt[
+  ,
+  gene_id := factor(
+    gene_id,
+    levels = rev(top_genes)
+  )
+]
+
+ggplot(heatmap_dt,
+       aes(
+         x = cell_type,
+         y = gene_id,
+         fill = logFC
+       )) +
+  geom_tile()+
+  scale_fill_gradient2(
+    midpoint = 0,
+    na.value = "grey80",
+    name = "logFC"
+  ) +
+  labs(
+    x = NULL,
+    y = NULL
+  ) +
+  theme_bw() +
+  theme(
+    panel.grid = element_blank(),
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1
+    )
+  )
+```
+
+# Results by cell type
+
+The following sections show differential-expression results separately for each cell type.
+
+```{r celltype-results, results='asis', fig.width=8, fig.height=6}
+for (ct in cell_types) {
+  ct_dt <- dge[cell_type == ct]
+  
+  n_tested <- nrow(ct_dt)
+  
+  n_sig <- sum(
+    !is.na(ct_dt$FDR) &
+      ct_dt$FDR < 0.05
+  )
+  
+  n_up <- sum(
+    !is.na(ct_dt$FDR) &
+      ct_dt$FDR < 0.05 &
+      ct_dt$logFC > 0
+  )
+  
+  n_down <- sum(
+    !is.na(ct_dt$FDR) &
+      ct_dt$FDR < 0.05 &
+      ct_dt$logFC < 0
+  )
+  
+  cat("\n\n## ", ct, "\n\n", sep = "")
+  
+  cat(
+    "**Genes tested:** ", n_tested,
+    "  \n**Significant (FDR < 0.05):** ", n_sig,
+    "  \n**Higher in ", test_condition, ":** ", n_up,
+    "  \n**Higher in ", reference_condition, ":** ", n_down,
+    "\n\n",
+    sep = ""
+  )
+  
+  # Volcano plotting data
+  
+  volcano_dt<-copy(ct_dt)
+  
+  volcano_dt[
+    ,
+    significance := "Not significant"
+  ]
+  
+  volcano_dt[
+    !is.na(FDR) & FDR < 0.05 & logFC > 0,
+    significance := paste0("Higher in ", test_condition)
+  ]
+  
+  volcano_dt[
+    !is.na(FDR) & FDR < 0.05 & logFC < 0,
+    significance := paste0("Higher in ", reference_condition)
+  ]
+
+  volcano_dt[
+    ,
+    neg_log10_p := -log10(PValue)
+  ]
+  
+  label_dt<-volcano_dt[
+    !is.na(FDR) & FDR < 0.05
+  ]
+  
+  label_dt[, abs_logFC := abs(logFC)]
+  
+  setorder(
+    label_dt,
+    FDR,
+    -abs_logFC
+  )
+  
+  label_dt<-head(
+    label_dt,
+    10
+  )
+  
+  p<-ggplot(
+    volcano_dt,
+    aes(
+      x = logFC,
+      y = neg_log10_p,
+      colour = significance
+    )
+  ) +
+    geom_point(
+      alpha = 0.6,
+      size = 1.2
+    ) +
+    ggrepel::geom_text_repel(
+      data = label_dt,
+      aes(label = gene_id),
+      size = 3,
+      max.overlaps = Inf,
+      box.padding = 0.4,
+      point.padding = 0.2,
+      show.legend = F
+    ) +
+    geom_vline(
+      xintercept = 0,
+      linewidth = 0.4
+    ) +
+    labs(
+      title = ct,
+      x = "log2 fold change",
+      y = "-log10(P-value)",
+      colour = NULL
+    ) +
+    theme_bw() +
+    theme(
+      legend.position = "top"
+    )
+
+  print(p)
+  
+  cat("\n\n### Top differentially expressed genes\n\n")
+  
+  top_de<-ct_dt[
+    !is.na(FDR) & FDR < 0.05
+  ]
+  
+  top_de[, abs_logFC := abs(logFC)]
+  
+  setorder(
+    top_de,
+    FDR,
+    -abs_logFC
+  )
+  
+  top_de<-head(
+    top_de,
+    20
+  )
+  
+  top_de<-top_de[
+    ,
+    .(
+      Gene = gene_id,
+      logFC,
+      PValue, 
+      FDR
+    )
+  ]
+  
+  top_de[, logFC := sprintf("%.3f", logFC)]
+  
+  top_de[, PValue := format(
+    PValue,
+    scientific = T,
+    digits = 3
+  )]
+  
+  top_de[, FDR := format(
+    FDR,
+    scientific = T,
+    digits = 3
+  )]
+  
+  if(nrow(top_de) > 0) {
+    
+    print(knitr::kable(
+      top_de
+    ))
+  } else {
+    cat("No genes reached FDR < 0.05 for this cell type.\n\n")
+  }
+}
+```
